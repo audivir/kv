@@ -173,11 +173,11 @@ pub struct Config {
     #[arg(short = 'N', long)]
     pub no_newline: bool,
 
-    /// Disables DOCX preview caching.
+    /// Disables Office preview caching.
     #[arg(short = 'C', long)]
     pub no_cache: bool,
 
-    /// Renders DOCX and HTML as images. URLs always use Chrome.
+    /// Renders Office and HTML files as images. URLs always use Chrome.
     #[arg(long)]
     pub external: bool,
 

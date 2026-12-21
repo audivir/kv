@@ -585,31 +585,8 @@ pub fn render_html_chrome_with(
     render_image(ctx, &png_data)
 }
 
-/// Renders DOCX through PDFium and returns `None` for unsupported Office formats.
-pub fn render_office(
-    ctx: &KvContext,
-    data: &[u8],
-    extension: &str,
-) -> Result<Option<DynamicImage>> {
-    if matches!(extension, "doc" | "xls" | "xlsx" | "ppt" | "pptx") {
-        return Ok(None);
-    }
-
-    let cache_dir = match &ctx.cache_mode {
-        CacheMode::Disabled => None,
-        CacheMode::Default => Some(kv_project_dirs().cache_dir),
-        CacheMode::Custom(path) => Some(path.clone()),
-    };
-    let cache_path = cache_dir.as_ref().map(|dir| {
-        let hash = hex::encode(Sha256::digest(data));
-        dir.join(format!("f-office-{hash}.pdf"))
-    });
-    if let Some(path) = &cache_path
-        && path.try_exists()?
-    {
-        return render_pdf(ctx, &std::fs::read(path)?).map(Some);
-    }
-
+/// Converts DOCX bytes to PDF using bundled fonts.
+fn docx_to_pdf(data: &[u8]) -> Result<Vec<u8>> {
     let mut fonts = f_office::FontDatabase::new();
     f_office_fonts::open_fonts::add_missing(&mut fonts).context("Failed to load Office fonts")?;
     let document = f_office::Document::open(data, &fonts, &f_office::Options::default())
@@ -619,12 +596,73 @@ pub fn render_office(
         .write_pdf()
         .context("Failed to convert DOCX to PDF")?
         .value;
+    Ok(pdf)
+}
+
+/// Converts spreadsheets, presentations, and legacy documents to PDF when LibreOffice is available.
+fn libreoffice_pdf(data: &[u8], extension: &str) -> Result<Option<Vec<u8>>> {
+    let dir = tempfile::tempdir()?;
+    let source = dir.path().join(format!("input.{extension}"));
+    std::fs::write(&source, data)?;
+    let result = Command::new("soffice")
+        .args(["--headless", "--convert-to", "pdf", "--outdir"])
+        .arg(dir.path())
+        .arg(source)
+        .output();
+    let output = match result {
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        result => result.context("Failed to start LibreOffice")?,
+    };
+    if !output.status.success() {
+        anyhow::bail!(
+            "LibreOffice conversion failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    let pdf = std::fs::read(dir.path().join("input.pdf"))
+        .context("LibreOffice did not produce a readable PDF")?;
+    Ok(Some(pdf))
+}
+
+/// Renders Office previews or returns `None` when LibreOffice is needed but unavailable.
+pub fn render_office(
+    ctx: &KvContext,
+    data: &[u8],
+    extension: &str,
+) -> Result<Option<DynamicImage>> {
+    let use_libreoffice = matches!(extension, "doc" | "xls" | "xlsx" | "ppt" | "pptx");
+
+    let cache_dir = match &ctx.cache_mode {
+        CacheMode::Disabled => None,
+        CacheMode::Default => Some(kv_project_dirs().cache_dir),
+        CacheMode::Custom(path) => Some(path.clone()),
+    };
+    let cache_path = cache_dir.as_ref().map(|dir| {
+        let hash = hex::encode(Sha256::digest(data));
+        let prefix = if use_libreoffice { "" } else { "f-office-" };
+        dir.join(format!("{prefix}{hash}.pdf"))
+    });
+    if let Some(path) = &cache_path
+        && path.try_exists()?
+    {
+        return render_pdf(ctx, &std::fs::read(path)?).map(Some);
+    }
+
+    let pdf = if use_libreoffice {
+        let Some(pdf) = libreoffice_pdf(data, extension)? else {
+            return Ok(None);
+        };
+        pdf
+    } else {
+        docx_to_pdf(data)?
+    };
 
     if let (Some(dir), Some(path)) = (cache_dir, cache_path) {
         std::fs::create_dir_all(&dir).context("Failed to create cache directory")?;
         let mut file = tempfile::NamedTempFile::new_in(dir)?;
         file.write_all(&pdf)?;
-        file.persist(path).context("Failed to cache DOCX preview")?;
+        file.persist(path)
+            .context("Failed to cache Office preview")?;
     }
     render_pdf(ctx, &pdf).map(Some)
 }

@@ -441,7 +441,7 @@ pub fn load_data(ctx: &KvContext, data: &[u8], extension: &str) -> Result<LoadRe
             match render_office(ctx, data, extension)? {
                 Some(img) => return Ok(LoadResult::Image(img)),
                 None => eprintln!(
-                    "Warning: f-office only supports DOCX. Rendering {extension} as Markdown."
+                    "Warning: `soffice` not found on PATH. Rendering {extension} as Markdown."
                 ),
             }
         }

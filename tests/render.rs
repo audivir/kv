@@ -224,15 +224,61 @@ fn test_external_docx_caches_only_pdf_and_reuses_it() {
 }
 
 #[test]
-fn test_external_xlsx_falls_back_to_markdown() {
-    let mut ctx = ctx_with(ResizeMode::Original, (100, 50), None);
-    ctx.render_as_external = true;
-    let LoadResult::Rendered(output) = load_data(&ctx, XLSX_DATA, "xlsx").unwrap() else {
-        panic!("Expected Markdown fallback");
-    };
-    assert_eq!(
-        output,
-        render_office_markdown(&ctx, XLSX_DATA, "xlsx").unwrap()
+fn test_external_xlsx_without_libreoffice_falls_back_to_markdown() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_kv"))
+        .env("PATH", dir.path())
+        .args([
+            "--tty",
+            "--external",
+            "--no-cache",
+            "tests/fixtures/test.xlsx",
+        ])
+        .output()
+        .unwrap();
+    assert!(String::from_utf8_lossy(&output.stderr).contains("soffice"));
+    assert!(output.status.success());
+    assert!(!output.stdout.is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn test_external_xlsx_uses_libreoffice() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let soffice = dir.path().join("soffice");
+    std::fs::write(
+        &soffice,
+        r#"#!/bin/sh
+set -eu
+test "$1 $2 $3 $4" = "--headless --convert-to pdf --outdir"
+PATH=/usr/bin:/bin cmp "$6" tests/fixtures/test.xlsx
+PATH=/usr/bin:/bin cp tests/fixtures/test.pdf "$5/input.pdf"
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(soffice, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_kv"))
+        .env("PATH", dir.path())
+        .args([
+            "--tty",
+            "--external",
+            "--no-cache",
+            "tests/fixtures/test.xlsx",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        output
+            .stdout
+            .windows(KITTY_IMAGE_PREFIX.len())
+            .any(|w| w == KITTY_IMAGE_PREFIX.as_bytes())
     );
 }
 
