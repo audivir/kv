@@ -54,7 +54,7 @@ pub enum ResizeMode {
 /// Configuration for file caching (used for Office/PDF conversions).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CacheMode {
-    /// Disable caching; use temporary directories that are cleaned up on exit.
+    /// Disables preview caching.
     Disabled,
     /// Use the system default cache directory (e.g., ~/.cache/kv or %LOCALAPPDATA%\kv).
     Default,
@@ -441,7 +441,7 @@ pub fn load_data(ctx: &KvContext, data: &[u8], extension: &str) -> Result<LoadRe
             match render_office(ctx, data, extension)? {
                 Some(img) => return Ok(LoadResult::Image(img)),
                 None => eprintln!(
-                    "Warning: `soffice` not found on PATH; rendering as Markdown instead."
+                    "Warning: f-office only supports DOCX. Rendering {extension} as Markdown."
                 ),
             }
         }

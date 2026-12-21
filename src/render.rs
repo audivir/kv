@@ -585,73 +585,48 @@ pub fn render_html_chrome_with(
     render_image(ctx, &png_data)
 }
 
-/// Whether the `soffice` (LibreOffice) binary can be found on `PATH`.
-fn is_soffice_available() -> bool {
-    Command::new("soffice")
-        .arg("--version")
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok()
-}
-
-/// Converts an Office document to an image via an intermediate PDF (LibreOffice, then pdfium).
-/// Returns `Ok(None)` instead of erroring when `soffice` is unavailable and no cached PDF exists
-/// yet, so callers can fall back to another rendering path.
+/// Renders DOCX through PDFium and returns `None` for unsupported Office formats.
 pub fn render_office(
     ctx: &KvContext,
     data: &[u8],
     extension: &str,
 ) -> Result<Option<DynamicImage>> {
-    let hash = Sha256::digest(data);
-    let hash_str = hex::encode(hash);
-
-    // convert to pdf with libreoffice (soffice command)
-    let project_dirs = kv_project_dirs();
-    let temp_dir_guard = tempfile::tempdir()?; // Keep guard alive
-
-    let (target_dir, is_persistent) = match &ctx.cache_mode {
-        CacheMode::Disabled => (temp_dir_guard.path().to_path_buf(), false),
-        CacheMode::Default => (project_dirs.cache_dir.clone(), true),
-        CacheMode::Custom(path) => (path.clone(), true),
-    };
-
-    if is_persistent {
-        std::fs::create_dir_all(&target_dir).context("Failed to create cache directory")?;
-
-        // check if cached PDF already exists
-        let cache_path = target_dir.join(format!("{}.pdf", hash_str));
-        if cache_path.exists() {
-            let cache_data = std::fs::read(&cache_path)?;
-            return Ok(Some(render_pdf(ctx, &cache_data)?));
-        }
-    }
-
-    if !is_soffice_available() {
+    if matches!(extension, "doc" | "xls" | "xlsx" | "ppt" | "pptx") {
         return Ok(None);
     }
 
-    // create temp file with name hash.extension
-    let source_temp = target_dir.join(format!("{}.{}", hash_str, extension));
-    std::fs::write(&source_temp, data)?;
+    let cache_dir = match &ctx.cache_mode {
+        CacheMode::Disabled => None,
+        CacheMode::Default => Some(kv_project_dirs().cache_dir),
+        CacheMode::Custom(path) => Some(path.clone()),
+    };
+    let cache_path = cache_dir.as_ref().map(|dir| {
+        let hash = hex::encode(Sha256::digest(data));
+        dir.join(format!("f-office-{hash}.pdf"))
+    });
+    if let Some(path) = &cache_path
+        && path.try_exists()?
+    {
+        return render_pdf(ctx, &std::fs::read(path)?).map(Some);
+    }
 
-    eprintln!("Converting office document to PDF...");
-    // mute soffice output
-    Command::new("soffice")
-        .arg("--headless")
-        .arg("--convert-to")
-        .arg("pdf")
-        .arg(source_temp.as_os_str())
-        .arg("--outdir")
-        .arg(target_dir.as_os_str())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .context("Failed to convert office document to PDF")?;
+    let mut fonts = f_office::FontDatabase::new();
+    f_office_fonts::open_fonts::add_missing(&mut fonts).context("Failed to load Office fonts")?;
+    let document = f_office::Document::open(data, &fonts, &f_office::Options::default())
+        .context("Failed to open DOCX")?;
+    let pdf = document
+        .value
+        .write_pdf()
+        .context("Failed to convert DOCX to PDF")?
+        .value;
 
-    let pdf_path = target_dir.join(format!("{}.pdf", hash_str));
-    let pdf_data = std::fs::read(&pdf_path)?;
-    Ok(Some(render_pdf(ctx, &pdf_data)?))
+    if let (Some(dir), Some(path)) = (cache_dir, cache_path) {
+        std::fs::create_dir_all(&dir).context("Failed to create cache directory")?;
+        let mut file = tempfile::NamedTempFile::new_in(dir)?;
+        file.write_all(&pdf)?;
+        file.persist(path).context("Failed to cache DOCX preview")?;
+    }
+    render_pdf(ctx, &pdf).map(Some)
 }
 
 pub fn render_plugin(ctx: &KvContext, data: &[u8], plugin: &Plugin) -> Result<DynamicImage> {

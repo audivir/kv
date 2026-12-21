@@ -198,6 +198,45 @@ fn test_add_background(
 }
 
 #[test]
+fn test_external_docx_caches_only_pdf_and_reuses_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ctx = ctx_with(ResizeMode::Original, (100, 50), None);
+    ctx.render_as_external = true;
+    ctx.cache_mode = CacheMode::Custom(dir.path().to_owned());
+    let LoadResult::Image(image) = load_data(&ctx, DOCX_DATA, "docx").unwrap() else {
+        panic!("Expected a DOCX preview");
+    };
+    let mut files = dir.path().read_dir().unwrap();
+    let path = files.next().unwrap().unwrap().path();
+    assert!(files.next().is_none());
+    assert!(std::fs::read(&path).unwrap().starts_with(b"%PDF"));
+
+    // substitute a different PDF to distinguish a cache hit from a fresh conversion.
+    std::fs::write(path, PDF_DATA).unwrap();
+    let cached = render_office(&ctx, DOCX_DATA, "docx").unwrap().unwrap();
+    assert_eq!(cached, render_pdf(&ctx, PDF_DATA).unwrap());
+    assert_ne!(cached, image);
+    ctx.cache_mode = CacheMode::Disabled;
+    assert_eq!(
+        render_office(&ctx, DOCX_DATA, "docx").unwrap().unwrap(),
+        image
+    );
+}
+
+#[test]
+fn test_external_xlsx_falls_back_to_markdown() {
+    let mut ctx = ctx_with(ResizeMode::Original, (100, 50), None);
+    ctx.render_as_external = true;
+    let LoadResult::Rendered(output) = load_data(&ctx, XLSX_DATA, "xlsx").unwrap() else {
+        panic!("Expected Markdown fallback");
+    };
+    assert_eq!(
+        output,
+        render_office_markdown(&ctx, XLSX_DATA, "xlsx").unwrap()
+    );
+}
+
+#[test]
 fn test_render_office_markdown_docx() {
     let ctx = ctx_with(ResizeMode::Original, (800, 400), None);
     let rendered = render_office_markdown(&ctx, DOCX_DATA, "docx").unwrap();

@@ -7,7 +7,7 @@ An image and document viewer for the Kitty Terminal Graphics Protocol.
 - 16-bit PNG support,
 - wider SVG support using `resvg`,
 - PDF support using `pdfium`,
-- HTML files and Office documents (docx, xlsx, pptx, ...) rendered as Markdown by default (using `htmd`/`anydoc`), or as an image via Chrome/`libreoffice`+`pdfium` with `--external` (cached per default for performance),
+- HTML files and Office documents (docx, xlsx, pptx, ...) rendered as Markdown by default (using `htmd`/`anydoc`), with image previews for HTML and DOCX via `--external`,
 - Markdown rendering (headings, tables, lists, inline images, ...) using `pulldown-cmark-mdcat`, with images shown inline via the Kitty Graphics Protocol, including images embedded in raw HTML and remote images fetched over HTTP(S),
 - Text output using `bat`.
 
@@ -18,8 +18,7 @@ An image and document viewer for the Kitty Terminal Graphics Protocol.
 - For PDF support, download `libpdfium.dylib` or `libpdfium.so` from [pdfium](https://github.com/bblanchon/pdfium-binaries/releases) and copy it in the same directory as `kv`, one of the system library paths, or add the directory containing `libpdfium` library to `DYLD_LIBRARY_PATH` on macOS or `LD_LIBRARY_PATH` on Linux. On musl-based Linux (e.g. Alpine), use the `pdfium-linux-musl-*` build. The musl `kv` binaries depend only on the musl libc itself, so no packages need to be installed.
 - Local HTML files and Office documents render as Markdown by default; no external tool is required. Images embedded in the source document (or referenced by a relative/HTTP(S) path) render inline via the Kitty Graphics Protocol.
 - URLs passed directly (e.g. `kv https://example.org`) always render as a live screenshot via Chrome, regardless of `--external`; `kv` downloads [`chrome-headless-shell`](https://developer.chrome.com/blog/chrome-headless-shell) (Chrome for Testing, latest stable) into its data directory on the first run; set `CHROME` to use a different Chrome/Chromium executable instead. On Linux, `chrome-headless-shell` needs the usual Chrome system libraries (NSS, X11, ATK, ...), which desktop installs already have. On musl-based Linux (e.g. Alpine), no prebuilt headless Chrome exists: install Chromium (e.g. `apk add chromium`) or point `CHROME` at one. If Chrome is missing or cannot start (e.g. missing system libraries), `kv` warns and falls back to fetching the URL itself: HTML renders as Markdown, and images, PDFs, and SVGs render as usual.
-- For `--external` (Office/HTML rendered as an image instead of Markdown), `soffice` (from `libreoffice`), `libpdfium`, and Chrome are required, depending on the input.
-  > Caveats: Office files are cached per default for performance. Use `-C`/`--no-cache` to disable caching. If `soffice` is not found on `PATH`, `--external` falls back to Markdown rendering with a warning (Office documents only, not HTML).
+- With `--external`, Chrome renders HTML and the built-in `f-office` library converts DOCX to PDF for `libpdfium`. Other Office formats fall back to Markdown with a warning. Use `-C` or `--no-cache` to disable caching of converted PDFs.
 
 ### From Source
 
@@ -62,7 +61,7 @@ kv document.docx
 # render specific "pages" of an office document (sheets, slides, or heading-delimited sections)
 kv -P 1-2 workbook.xlsx
 
-# render an office document as an image instead, via an intermediate PDF
+# render DOCX as an image via an intermediate PDF.
 kv --external document.docx
 
 # view a local html file, rendered as markdown with inline images (badges, ...)
@@ -95,8 +94,8 @@ kv README.md
 | `-A`, `--all` | Select all pages. |
 | `-l`, `--language` | Set language for syntax highlighting (e.g. "toml"). |
 | `-N`, `--no-newline` | Do not add a newline after text data missing each input. (might mess up the terminal) |
-| `-C`, `--no-cache` | Do not cache office files. |
-| `--external` | Render Office/HTML as an image (soffice/Chrome) instead of Markdown. URLs always use Chrome. |
+| `-C`, `--no-cache` | Disable DOCX preview caching. |
+| `--external` | Renders DOCX and HTML as images using f-office and Chrome, respectively. URLs always use Chrome. |
 | `--theme` | Color scheme for Markdown code block syntax highlighting (light, dark). Default: dark. |
 | `-p`, `--printname` | Print the filename before image. |
 | `-t`, `--tty` | Force tty (ignore stdin check). |
